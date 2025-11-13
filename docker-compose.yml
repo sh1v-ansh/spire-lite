@@ -1,0 +1,120 @@
+version: '3.8'
+
+services:
+  user-service:
+    build:
+      context: ./user-service
+      dockerfile: Dockerfile
+    container_name: user-service
+    ports:
+      - "8001:8000"
+    environment:
+      - DATABASE_URL=postgresql://spire_user:spire_password@postgres:5432/spire_user_db
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-secret-key}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - spire-network
+    restart: unless-stopped
+
+  course-service:
+    build:
+      context: ./course-service
+      dockerfile: Dockerfile
+    container_name: course-service
+    ports:
+      - "8002:8000"
+    environment:
+      - DATABASE_URL=postgresql://spire_course:spire_password@postgres:5432/spire_course_db
+      - USER_SERVICE_URL=http://user-service:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      user-service:
+        condition: service_started
+    networks:
+      - spire-network
+    restart: unless-stopped
+
+  planner-service:
+    build:
+      context: ./planner-service
+      dockerfile: Dockerfile
+    container_name: planner-service
+    ports:
+      - "8003:8000"
+    environment:
+      - DATABASE_URL=postgresql://spire_planner:spire_password@postgres:5432/spire_planner_db
+      - REDIS_URL=redis://redis:6379/0
+      - USER_SERVICE_URL=http://user-service:8000
+      - COURSE_SERVICE_URL=http://course-service:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      user-service:
+        condition: service_started
+      course-service:
+        condition: service_started
+    networks:
+      - spire-network
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: postgres
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=spire_password
+      - POSTGRES_DB=postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - spire-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    networks:
+      - spire-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:alpine
+    container_name: nginx-gateway
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - user-service
+      - course-service
+      - planner-service
+    networks:
+      - spire-network
+    restart: unless-stopped
+
+networks:
+  spire-network:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  redis-data:
